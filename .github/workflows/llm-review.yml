@@ -4,37 +4,42 @@ on:
   pull_request:
     types: [opened, synchronize]
 
+permissions:
+  contents: read
+
 jobs:
   llm-review:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Get PR diff
         id: diff
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          DIFF=$(git diff origin/${{ github.base_ref }}...HEAD)
-          echo "diff<<EOF" >> "$GITHUB_OUTPUT"
-          echo "$DIFF" >> "$GITHUB_OUTPUT"
-          echo "EOF" >> "$GITHUB_OUTPUT"
+          # Write the diff to a file and read it as data later; never expand it into a script.
+          DIFF_FILE="$RUNNER_TEMP/pr.diff"
+          git diff "origin/${BASE_REF}...HEAD" > "$DIFF_FILE"
+          echo "diff_file=$DIFF_FILE" >> "$GITHUB_OUTPUT"
 
       - name: Review with LLM
         env:
           LLM_SERVER_URL: ${{ secrets.LLM_SERVER_URL }}
+          DIFF_FILE: ${{ steps.diff.outputs.diff_file }}
         run: |
           if [ -z "$LLM_SERVER_URL" ]; then
             echo "LLM_SERVER_URL secret not set. Skipping review."
             exit 0
           fi
 
-          DIFF='${{ steps.diff.outputs.diff }}'
-
           RESPONSE=$(curl -s "${LLM_SERVER_URL}/v1/chat/completions" \
             -H "Content-Type: application/json" \
             -d "$(jq -n \
-              --arg diff "$DIFF" \
+              --rawfile diff "$DIFF_FILE" \
               '{
                 model: "default",
                 messages: [
@@ -49,7 +54,7 @@ jobs:
 
       - name: Post review comment
         if: env.LLM_SERVER_URL != ''
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const fs = require('fs');
